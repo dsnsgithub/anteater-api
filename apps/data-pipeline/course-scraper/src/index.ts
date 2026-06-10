@@ -234,16 +234,42 @@ function buildORLeaf(prereqTree: PrerequisiteTree, prereq: string) {
   }
 }
 
+/**
+ * Splits `text` on every standalone occurrence of `operator` (i.e. surrounded by word
+ * boundaries) that is not enclosed in parentheses, so that clauses like
+ * "UPPER DIVISION STANDING ONLY" and parenthesized groups are not split through.
+ */
+function splitOutsideParens(text: string, operator: string): string[] {
+  const clauses: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === "(") {
+      depth++;
+    } else if (char === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (
+      depth === 0 &&
+      text.startsWith(operator, i) &&
+      (i === 0 || !/\w/.test(text[i - 1])) &&
+      !/\w/.test(text[i + operator.length] ?? " ")
+    ) {
+      clauses.push(text.slice(start, i));
+      i += operator.length - 1;
+      start = i + 1;
+    }
+  }
+  clauses.push(text.slice(start));
+  return clauses.map((clause) => clause.trim()).filter((clause) => clause.length);
+}
+
 function buildPrereqTree(prereqList: string): PrerequisiteTree {
   const prereqTree: PrerequisiteTree = { AND: [], NOT: [] };
-  const prereqs = prereqList.split(/AND/).map((prereq) => prereq.trim());
+  const prereqs = splitOutsideParens(prereqList, "AND");
   for (const prereq of prereqs) {
     if (prereq[0] === "(") {
-      const orReqs = prereq
-        .slice(1, -1)
-        .trim()
-        .split(/ OR /)
-        .map((req) => req.trim());
+      const orReqs = splitOutsideParens(prereq.slice(1, -1).trim(), "OR");
       const orTree: PrerequisiteTree = { OR: [] };
       for (const orReq of orReqs) {
         buildORLeaf(orTree, orReq.trim());
@@ -275,6 +301,9 @@ async function scrapePrerequisitePage(deptCode: string, url: string) {
   logger.info(`Scraping prerequisites for ${deptCode}...`);
   const prereqPageText = await fetchWithDelay(url);
   const $ = load(prereqPageText);
+  // The Registrar separates clauses with <br> tags, which .text() drops without inserting
+  // whitespace, gluing operators to adjacent clauses (e.g. "STANDING ONLYAND (").
+  $("br").replaceWith(" ");
   const prereqs = new Map<string, PrerequisiteTree>();
   $("table tbody tr").each(function () {
     const entry = $(this).find("td");
