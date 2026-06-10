@@ -21,6 +21,13 @@ import { diffString } from "json-diff";
 import readlineSync from "readline-sync";
 import sortKeys from "sort-keys";
 import winston from "winston";
+import {
+  buildPrereqTree,
+  isPrereq,
+  prereqTreeHasRequirement,
+  prereqTreeToList,
+  prereqTreeToString,
+} from "./prereq";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -128,6 +135,8 @@ function parseCourseBlock(
   const geFlags = generateGEs(geText ? [geText] : []);
   const repeatabilityData = parseRepeatability(repeatText);
 
+  const prerequisiteTree = prereqs?.get(`${deptCode} ${courseNumber}`) ?? {};
+
   return {
     id,
     department: deptCode,
@@ -139,8 +148,12 @@ function parseCourseBlock(
     maxUnits,
     description: desc || "",
     departmentName,
-    prerequisiteTree: prereqs?.get(`${deptCode} ${courseNumber}`) ?? {},
-    prerequisiteText: prereqText,
+    prerequisiteTree,
+    // the Catalogue omits the Registrar's non-course requirement clauses, so render the text
+    // from the Registrar's listing whenever it contains any
+    prerequisiteText: prereqTreeHasRequirement(prerequisiteTree)
+      ? prereqTreeToString(prerequisiteTree)
+      : prereqText,
     repeatability: repeatText,
     repeatabilityTimes: repeatabilityData.repeatabilityTimes,
     repeatabilityType: repeatabilityData.unit,
@@ -169,112 +182,13 @@ async function fetchWithDelay(url: string, delayMs = 1000) {
   }
 }
 
-function parsePrerequisite(prereq: string): Prerequisite | undefined {
-  const reqWithGradeMatch = prereq.match(/^([^()]+)\s+\( min (\S+) = (\S{1,2}) \)$/);
-  if (reqWithGradeMatch) {
-    return reqWithGradeMatch[2].trim() === "grade"
-      ? {
-          prereqType: "course",
-          coreq: false,
-          courseId: reqWithGradeMatch[1].trim(),
-          minGrade: reqWithGradeMatch[3].trim(),
-        }
-      : {
-          prereqType: "exam",
-          examName: reqWithGradeMatch[1].trim(),
-          minGrade: reqWithGradeMatch[3].trim(),
-        };
-  }
-  const courseCoreqMatch = prereq.match(/^([^()]+)\s+\( coreq \)$/);
-  if (courseCoreqMatch) {
-    return { prereqType: "course", coreq: true, courseId: courseCoreqMatch[1].trim() };
-  }
-  if (prereq.match(/^AP.*|^[A-Z0-9&/\s]+\d\S*$/)) {
-    return prereq.startsWith("AP")
-      ? { prereqType: "exam", examName: prereq }
-      : { prereqType: "course", coreq: false, courseId: prereq };
-  }
-}
-
-function parseAntirequisite(prereq: string): Prerequisite | undefined {
-  const antiAPReqMatch = prereq.match(/^NO\s(AP\s.+?)\sscore\sof\s(\d)\sor\sgreater$/);
-  if (antiAPReqMatch) {
-    return {
-      prereqType: "exam",
-      examName: antiAPReqMatch[1].trim(),
-      minGrade: antiAPReqMatch[2].trim(),
-    };
-  }
-  const antiCourseMatch = prereq.match(/^NO\s([A-Z0-9&/\s]+\d\S*)$/);
-  if (antiCourseMatch) {
-    return { prereqType: "course", coreq: false, courseId: antiCourseMatch[1].trim() };
-  }
-}
-
-function buildANDLeaf(prereqTree: PrerequisiteTree, prereq: string) {
-  if (prereq.startsWith("NO")) {
-    const req = parseAntirequisite(prereq);
-    if (req) {
-      prereqTree.NOT?.push(req);
-    }
-  } else {
-    const req = parsePrerequisite(prereq);
-    if (req) {
-      prereqTree.AND?.push(req);
-    }
-  }
-}
-
-function buildORLeaf(prereqTree: PrerequisiteTree, prereq: string) {
-  const req: Prerequisite | undefined = prereq.startsWith("NO")
-    ? parseAntirequisite(prereq)
-    : parsePrerequisite(prereq);
-  if (req) {
-    prereqTree.OR?.push(req);
-  }
-}
-
-function buildPrereqTree(prereqList: string): PrerequisiteTree {
-  const prereqTree: PrerequisiteTree = { AND: [], NOT: [] };
-  const prereqs = prereqList.split(/AND/).map((prereq) => prereq.trim());
-  for (const prereq of prereqs) {
-    if (prereq[0] === "(") {
-      const orReqs = prereq
-        .slice(1, -1)
-        .trim()
-        .split(/ OR /)
-        .map((req) => req.trim());
-      const orTree: PrerequisiteTree = { OR: [] };
-      for (const orReq of orReqs) {
-        buildORLeaf(orTree, orReq.trim());
-      }
-      if (orTree.OR?.length) {
-        prereqTree.AND?.push(orTree);
-      }
-    } else {
-      buildANDLeaf(prereqTree, prereq);
-    }
-  }
-  if (prereqTree.AND) {
-    if (!prereqTree.NOT && prereqTree.AND.length === 1 && "OR" in prereqTree.AND[0]) {
-      prereqTree.OR = prereqTree.AND[0].OR;
-      prereqTree.AND = undefined;
-    } else if (prereqTree.NOT?.length) {
-      prereqTree.AND.push({ NOT: prereqTree.NOT });
-      prereqTree.NOT = undefined;
-    }
-  }
-  return {
-    ...(prereqTree.AND?.length && { AND: prereqTree.AND }),
-    ...(prereqTree.OR?.length && { OR: prereqTree.OR }),
-    ...(prereqTree.NOT?.length && { NOT: prereqTree.NOT }),
-  };
-}
-
 async function scrapePrerequisitePage(deptCode: string, url: string) {
   logger.info(`Scraping prerequisites for ${deptCode}...`);
   const prereqPageText = await fetchWithDelay(url);
   const $ = load(prereqPageText);
+  // clauses are separated by <br> tags, which .text() would otherwise drop without
+  // inserting any whitespace (e.g. "STANDING ONLY<br><b>AND</b><br>..." => "STANDING ONLYAND...")
+  $("br").replaceWith(" ");
   const prereqs = new Map<string, PrerequisiteTree>();
   $("table tbody tr").each(function () {
     const entry = $(this).find("td");
@@ -417,21 +331,6 @@ function parseRepeatability(repeatText: string): {
     repeatabilityTimes: 0,
     unit: "times",
   };
-}
-
-const isPrereq = (x: Prerequisite | PrerequisiteTree): x is Prerequisite => "prereqType" in x;
-
-const prereqToString = (prereq: Prerequisite) =>
-  prereq.prereqType === "course" ? prereq.courseId.replaceAll(/ /g, "") : prereq.examName;
-
-function prereqTreeToList(tree: PrerequisiteTree): string[] {
-  if (tree.AND) {
-    return tree.AND.flatMap((x) => (isPrereq(x) ? prereqToString(x) : prereqTreeToList(x)));
-  }
-  if (tree.OR) {
-    return tree.OR.flatMap((x) => (isPrereq(x) ? prereqToString(x) : prereqTreeToList(x)));
-  }
-  return [];
 }
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().normalize("NFKD");

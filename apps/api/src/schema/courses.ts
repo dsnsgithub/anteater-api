@@ -157,6 +157,14 @@ export const prerequisiteSchema = z.union([
     examName: z.string(),
     minGrade: z.string().optional(),
   }),
+  z.object({
+    prereqType: z.literal("requirement"),
+    requirement: z.string().openapi({
+      description:
+        "A non-course, non-exam enrollment requirement, as listed by the Registrar (e.g. 'UPPER DIVISION STANDING ONLY').",
+      example: "UPPER DIVISION STANDING ONLY",
+    }),
+  }),
 ]);
 
 export const prerequisiteTreeSchema: z.ZodType<PrerequisiteTree> = z.object({

@@ -78,7 +78,16 @@ export type ExamPrerequisite = {
   minGrade?: string;
 };
 
-export type Prerequisite = CoursePrerequisite | CourseCorequisite | ExamPrerequisite;
+export type RequirementPrerequisite = {
+  prereqType: "requirement";
+  requirement: string;
+};
+
+export type Prerequisite =
+  | CoursePrerequisite
+  | CourseCorequisite
+  | ExamPrerequisite
+  | RequirementPrerequisite;
 
 export type PrerequisiteTree = {
   AND?: Array<Prerequisite | PrerequisiteTree>;
