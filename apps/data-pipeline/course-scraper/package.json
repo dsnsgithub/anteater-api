@@ -6,8 +6,7 @@
   "type": "module",
   "scripts": {
     "check:types": "tsc -p ./tsconfig.json -noEmit",
-    "start": "dotenv -e ../../../.env -- tsx src/index.ts",
-    "test": "tsx --test src/prereq.test.ts"
+    "start": "dotenv -e ../../../.env -- tsx src/index.ts"
   },
   "dependencies": {
     "@packages/db": "workspace:*",

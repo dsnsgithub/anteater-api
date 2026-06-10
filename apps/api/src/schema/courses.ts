@@ -164,6 +164,12 @@ export const prerequisiteSchema = z.union([
         "A non-course, non-exam enrollment requirement, as listed by the Registrar (e.g. 'UPPER DIVISION STANDING ONLY').",
       example: "UPPER DIVISION STANDING ONLY",
     }),
+    examName: z.string().openapi({
+      description:
+        "Identical to `requirement`; provided so consumers that treat every non-course prerequisite as an exam degrade gracefully. Use `requirement` instead.",
+      example: "UPPER DIVISION STANDING ONLY",
+      deprecated: true,
+    }),
   }),
 ]);
 

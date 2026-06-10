@@ -81,6 +81,12 @@ export type ExamPrerequisite = {
 export type RequirementPrerequisite = {
   prereqType: "requirement";
   requirement: string;
+  /**
+   * A copy of {@link requirement}, so consumers that treat every non-course prerequisite
+   * as an exam degrade gracefully instead of displaying nothing.
+   * @deprecated Use {@link requirement} instead.
+   */
+  examName: string;
 };
 
 export type Prerequisite =
